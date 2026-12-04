@@ -116,7 +116,18 @@ def breakout_prob(g, drift):
     slope = robust_slope(w)
     if nz <= 3:
         slope = 0.0
-    slope = max(-0.2, min(0.4, slope))
+    # A 4-5 day slope is launch noise, not a trend: outside a viral week
+    # (drift below the viral cutoff 1.12) a young game's steep slope fades
+    # within days, so cap it at 0.24 log/day; in a viral week the rising
+    # tide sustains young growth and the slope is trusted as-is.
+    if nz <= 5 and drift < 1.12:
+        slope = max(-0.2, min(0.24, slope))
+    else:
+        # Same fade rule for established games: outside a viral week a
+        # slope above 0.25 earns no extra credit (0/3 such games broke out
+        # in quiet/normal weeks, while 0.20-0.25 is the predictive sweet
+        # spot at 15/36); in a viral week the slope is trusted as-is.
+        slope = max(-0.2, min(0.25 if drift < 1.12 else 0.4, slope))
     proj_h = math.log10(level + 1.0) + 10.0 * slope / LN10
     fav = g.get("favorites", 0) / visits if visits > 0 else 0.0
     sess = float(g.get("avg_session_min", 0.0))
