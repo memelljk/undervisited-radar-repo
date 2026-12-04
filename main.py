@@ -18,7 +18,11 @@ Method (fitted on the 12 public practice snapshots, outcomes known):
     slope), favorites share, session length, age, active days, week drift
     and a spike ratio. Young games (<=5 active days) get their own model:
     launches are judged mostly on level plus staying power, since a 3-day
-    slope is noise.
+    slope is noise; but a young level already above ~1500/day is a
+    launch-day spike that fades, so the trusted level is capped there.
+    For established games the projected slope is also capped by the
+    recent 7-day trajectory plus a small margin, so a spike that is
+    already fading cannot keep its high 14-day slope.
   * P(breakout) comes from a normal tail on the forecast residual; picks
     are ordered by decreasing P.
 
@@ -83,6 +87,23 @@ def robust_slope(d):
     return (math.log(median(last) + 1.0) - math.log(median(first) + 1.0)) / (t2 - t1)
 
 
+def recent_slope(w):
+    """Log-linear slope over the last 7 nonzero days of the winsorised series:
+    the game's *current* trajectory. A one-day spike that fades leaves the
+    14-day half-median slope high while this is ~0 or negative."""
+    pts = [(i, v) for i, v in enumerate(w) if v > 0][-7:]
+    if len(pts) < 4:
+        return None
+    n = len(pts)
+    mx = sum(i for i, _ in pts) / n
+    my = sum(math.log(v + 1.0) for _, v in pts) / n
+    var = sum((i - mx) ** 2 for i, _ in pts)
+    if var <= 0:
+        return None
+    cov = sum((i - mx) * (math.log(v + 1.0) - my) for i, v in pts)
+    return cov / var
+
+
 def norm_cdf(z):
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
@@ -111,6 +132,12 @@ def breakout_prob(g, drift):
     w = winsor(d)
     recent = [v for v in w[-3:] if v > 0]
     level = sum(recent) / len(recent) if recent else 0.0
+    # Young-launch level cap: a game only a few days old whose level is
+    # already ~1500+/day is a launch-day spike that fades, not a launch
+    # (0/27 such games broke out in the practice set, vs ~15% at level
+    # 500-1500); cap the level the forecast trusts for young games.
+    if nz <= 5:
+        level = min(level, 1500.0)
     if level <= 0.0:
         return 0.0
     slope = robust_slope(w)
@@ -128,6 +155,16 @@ def breakout_prob(g, drift):
         # in quiet/normal weeks, while 0.20-0.25 is the predictive sweet
         # spot at 15/36); in a viral week the slope is trusted as-is.
         slope = max(-0.2, min(0.25 if drift < 1.12 else 0.4, slope))
+    # Recent-trajectory cap (established games only): the 14-day
+    # half-median slope stays high for a one-day spike that is already
+    # fading (p07: the top-3 false picks all had a 0.25-0.35 gap to
+    # their last-7-day slope, while no picked breakout exceeded 0.12),
+    # so the forecast may not project growth faster than the recent
+    # trajectory plus a small noise margin.
+    if nz > 5:
+        rs = recent_slope(w)
+        if rs is not None:
+            slope = min(slope, rs + 0.10)
     proj_h = math.log10(level + 1.0) + 10.0 * slope / LN10
     fav = g.get("favorites", 0) / visits if visits > 0 else 0.0
     sess = float(g.get("avg_session_min", 0.0))
